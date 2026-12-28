@@ -1,1 +1,44 @@
-<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>설비 점검 기록</title><link rel="stylesheet" href="style.css"></head><body><main><h1>설비 점검 기록</h1><form id="f"><label>점검 날짜<input id="check_date" type="date" maxlength="200" required></label><label>설비 이름<input id="equipment" type="text" maxlength="200" required></label><label>상태<select id="status"><option>정상</option><option>이상</option></select></label><label>메모<input id="memo" type="text" maxlength="200" ></label><button>등록</button></form><p id="message"></p><ul id="list"></ul></main><script src="app.js"></script></body></html>
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>설비 점검 기록</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <!-- 제목 -->
+    <header>
+      <h1>설비 점검 기록</h1>
+      <p>생산팀이 설비를 점검하고 남기는 기록입니다. (연습용 가상 데이터)</p>
+    </header>
+
+    <!-- 입력 칸 -->
+    <form id="checkForm">
+      <label>점검 날짜 <input type="date" id="checkDate" required></label>
+      <label>설비 이름 <input type="text" id="machine" maxlength="30" placeholder="예: 유탕기 1호" required></label>
+      <label>상태
+        <select id="status">
+          <option>정상</option>
+          <option>이상</option>
+        </select>
+      </label>
+      <label>메모 <input type="text" id="memo" maxlength="200" placeholder="예: 소음 없음"></label>
+      <button type="submit">등록</button>
+    </form>
+    <p id="message" role="status"></p>
+
+    <!-- 등록한 점검 목록 -->
+    <section>
+      <h2>점검 목록</h2>
+      <ul id="list"></ul>
+      <p id="empty">아직 등록한 점검이 없습니다.</p>
+    </section>
+  </main>
+  <!-- 저장에 쓰는 것: Supabase 연결 도구 → 주소와 키 → 화면 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
