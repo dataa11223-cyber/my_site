@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>픽셀 부각 공장</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css">
+<style>
+* { box-sizing: border-box; }
+body { --w: min(100%, 1120px, max(480px, (100vh - 220px) * 16 / 9)); margin: 0; min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; justify-items: center; gap: 18px; padding: 20px 16px; font-family: Galmuri11, "Malgun Gothic", sans-serif; color: #f6ecd2; background: #24382f; }
+header { width: var(--w); display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 24px; }
+h1 { margin: 0; font-size: 30px; line-height: 1.2; }
+p { margin: 0; font-size: 16px; line-height: 1.5; color: #bfd0c0; }
+b { color: #ffd257; }
+/* 공장 화면 */
+.room { position: relative; width: var(--w); aspect-ratio: 16 / 9; border: 6px solid #14211b; }
+canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+.name, .say { position: absolute; white-space: nowrap; transform: translate(-50%, 0); pointer-events: none; font-size: clamp(10px, 1.25vw, 14px); line-height: 1.3; }
+.name { padding: 1px 6px; color: #fff; background: rgba(20, 33, 27, .82); }
+.say { padding: .3em .6em; color: #1d2c25; background: #fff; border: 2px solid #14211b; transform: translate(-50%, -100%); }
+/* 일 시키는 칸 */
+form { width: var(--w); display: flex; gap: 10px; }
+input { flex: 1; min-width: 0; padding: 14px 16px; font: inherit; font-size: 18px; color: #1d2c25; background: #fffaf0; border: 3px solid #14211b; border-radius: 0; }
+button { padding: 14px 24px; font: inherit; font-size: 18px; color: #1d2c25; background: #ffc53d; border: 3px solid #14211b; cursor: pointer; }
+button:hover { background: #ffd975; }
+button:active { transform: translateY(2px); }
+:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+@media (max-width: 600px) { form { flex-direction: column; } .name, .say { font-size: 9px; } .say { padding: 2px 4px; border-width: 1px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>픽셀 부각 공장</h1>
+  <p id="board" role="status">완성 <b>0</b>개, 기다리는 일 <b>0</b>개</p>
+</header>
+<div class="room" id="room"><canvas id="c" width="320" height="180" aria-label="직원 네 명이 일하는 부각 공장 그림"></canvas></div>
+<form id="f">
+  <input id="t" maxlength="12" placeholder="만들 제품을 적으세요. 예: 김부각" aria-label="만들 제품">
+  <button>일 시키기</button>
+</form>
+
+<script>
+const canvas = document.getElementById('c'), g = canvas.getContext('2d'), room = document.getElementById('room'), board = document.getElementById('board');
+const box = (color, x, y, w, h) => { g.fillStyle = color; g.fillRect(Math.round(x), Math.round(y), w, h); };
+
+// 직원 네 명: 이름, 하는 일, 옷 색, 기계 자리(x), 걸리는 시간(초)
+const team = [
+  { name: '김원료', job: '원료', doing: '김에 찹쌀풀 바르는 중', shirt: '#3f8f5b', hair: '#3a2a20', x: 62, time: 2.6 },
+  { name: '박유탕', job: '유탕', doing: '기름에 튀기는 중', shirt: '#e0772c', hair: '#1f1b1a', x: 134, time: 3.2 },
+  { name: '이포장', job: '포장', doing: '봉지에 담는 중', shirt: '#3b74c4', hair: '#6b3d22', x: 206, time: 2.4 },
+  { name: '최검사', job: '검사', doing: '무게 재고 확인 중', shirt: '#8d56b5', hair: '#2b2430', x: 270, time: 2.8 },
+];
+const WORK_Y = 98;   // 기계 앞에 서는 줄
+const PASS_Y = 128;  // 물건을 내려놓는 줄
+team.forEach((w, i) => {
+  Object.assign(w, { px: w.x, py: 146 + (i % 2) * 8, state: 'rest', queue: [], item: null, left: 0, step: 0, face: 1, moving: false, rest: 1 + i, goal: null });
+  w.nameTag = Object.assign(document.createElement('div'), { className: 'name', textContent: w.name });
+  w.bubble = Object.assign(document.createElement('div'), { className: 'say', hidden: true });
+  room.append(w.nameTag, w.bubble);
+});
+
+let done = 0, waiting = 0;
+const shelf = [];      // 완성되어 선반에 놓인 것
+const floorItems = []; // 바닥에 놓여 다음 사람을 기다리는 것
+function showBoard() { const b = board.querySelectorAll('b'); b[0].textContent = done; b[1].textContent = waiting; }
+
+function order(name) {
+  const item = { name, stage: 0, x: 20, y: 122 };
+  waiting++; showBoard();
+  floorItems.push(item); team[0].queue.push(item);
+}
+document.getElementById('f').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const t = document.getElementById('t');
+  order(t.value.trim() || '김부각'); t.value = '';
+});
+
+// 걸어가기: 도착하면 true
+function walk(w, x, y, dt) {
+  const dx = x - w.px, dy = y - w.py, d = Math.hypot(dx, dy), go = 46 * dt;
+  w.moving = d > 0.6;
+  if (Math.abs(dx) > 1) w.face = Math.sign(dx);
+  if (d <= go) { w.px = x; w.py = y; w.moving = false; return true; }
+  w.px += dx / d * go; w.py += dy / d * go; w.step += dt * 9;
+  return false;
+}
+function say(w, text) { w.bubble.hidden = !text; if (text && w.bubble.textContent !== text) w.bubble.textContent = text; }
+
+function update(w, i, dt) {
+  if (w.state === 'rest') {
+    if (w.queue.length) { w.item = w.queue.shift(); w.state = 'fetch'; return; }
+    say(w, '');
+    // 일이 없으면 어슬렁거린다
+    if (w.goal) { if (walk(w, w.goal[0], w.goal[1], dt * 0.55)) { w.goal = null; w.rest = 1.5 + Math.random() * 3; } }
+    else if ((w.rest -= dt) < 0) w.goal = [w.x - 16 + Math.random() * 32, 138 + Math.random() * 22];
+  } else if (w.state === 'fetch') {
+    say(w, w.item.name + ' 가지러 가요');
+    if (walk(w, w.item.x, w.item.y + 6, dt)) { floorItems.splice(floorItems.indexOf(w.item), 1); w.state = 'carry'; }
+  } else if (w.state === 'carry') {
+    say(w, w.item.name + ' 옮기는 중');
+    if (walk(w, w.x, WORK_Y, dt)) { w.state = 'work'; w.left = w.time; }
+  } else if (w.state === 'work') {
+    say(w, w.doing); w.moving = false;
+    if ((w.left -= dt) <= 0) { w.item.stage = i + 1; w.state = 'pass'; }
+  } else if (w.state === 'pass') {
+    const last = i === team.length - 1;
+    say(w, last ? '합격! 완성했어요' : team[i + 1].name + '님, 부탁해요');
+    if (walk(w, w.x + 22, last ? 116 : PASS_Y, dt)) {
+      if (last) { done++; waiting--; shelf.push(w.item); if (shelf.length > 12) shelf.shift(); showBoard(); }
+      else { w.item.x = w.px + 6; w.item.y = w.py - 4; floorItems.push(w.item); team[i + 1].queue.push(w.item); }
+      w.item = null; w.state = 'rest'; w.goal = [w.x, 146]; w.rest = 1;
+    }
+  }
+}
+
+// 물건 그림: 김 → 풀 바른 김 → 튀긴 부각 → 봉지 → 합격 봉지
+function drawItem(x, y, stage) {
+  x = Math.round(x); y = Math.round(y);
+  if (stage <= 2) {
+    box('#14301f', x - 5, y - 4, 10, 8);
+    if (stage >= 1) for (const [a, b] of [[-4, -3], [-1, -2], [2, -3], [-3, 0], [0, 1], [3, 0], [-1, 2]]) box(stage === 2 ? '#f2b84b' : '#eef0e2', x + a, y + b, 2, 2);
+  } else {
+    box('#8f1f16', x - 5, y - 7, 10, 13); box('#d83a2a', x - 4, y - 6, 8, 11); box('#ffe9b8', x - 3, y - 2, 6, 4); box('#14301f', x - 1, y - 1, 3, 2);
+    if (stage === 4) { box('#2f9e55', x + 1, y - 9, 6, 6); box('#fff', x + 2, y - 6, 1, 1); box('#fff', x + 3, y - 5, 1, 1); box('#fff', x + 4, y - 7, 1, 2); }
+  }
+}
+
+function drawWorker(w, t) {
+  const x = Math.round(w.px), hop = w.moving ? Math.abs(Math.round(Math.sin(w.step))) : 0, work = w.state === 'work', y = Math.round(w.py) - hop, f = w.face, s = Math.sin(w.step) > 0 ? 1 : -1;
+  box('rgba(0,0,0,.22)', x - 6, w.py - 1, 12, 3);
+  box('#2b3540', x - 4, y - 5, 3, w.moving && s > 0 ? 3 : 5); box('#2b3540', x + 1, y - 5, 3, w.moving && s < 0 ? 3 : 5); // 다리
+  box(w.shirt, x - 5, y - 13, 10, 8); box('#fff', x - 3, y - 11, 6, 6);           // 옷과 앞치마
+  const up = w.item && !work ? 5 : work ? 2 + Math.round(Math.sin(t * 10)) : 0;     // 팔
+  box(w.shirt, x - 7, y - 12 - up, 2, 5); box(w.shirt, x + 5, y - 12 - up, 2, 5); box('#f2c79c', x - 7, y - 8 - up, 2, 2); box('#f2c79c', x + 5, y - 8 - up, 2, 2);
+  box('#f2c79c', x - 5, y - 22, 10, 9); box(w.hair, x - 5, y - 22, 10, 3); box(w.hair, f > 0 ? x - 5 : x + 4, y - 20, 1, 5); // 얼굴과 머리
+  if (work) box(w.hair, x - 5, y - 21, 10, 6);                                       // 기계를 볼 때는 뒷모습
+  else { box('#26201e', x - 2 + f, y - 18, 1, 2); box('#26201e', x + 2 + f, y - 18, 1, 2); box('#e59a86', x + f, y - 15, 2, 1); }
+  box('#fff', x - 6, y - 26, 12, 4); box('#d9e4e0', x - 6, y - 23, 12, 1);         // 위생모
+  if (w.item && !work) drawItem(x, y - 30, w.item.stage);
+}
+
+function drawRoom(t) {
+  for (let y = 52; y < 180; y += 16) for (let x = 0; x < 320; x += 16) { box((x + y) / 16 % 2 < 1 ? '#c9d3c4' : '#bcc8b8', x, y, 16, 16); }
+  box('#e9e0c8', 0, 0, 320, 48); box('#7fa08a', 0, 36, 320, 12); box('#4b6656', 0, 48, 320, 4);
+  // 창문과 구름
+  for (const x of [18, 92, 164]) { box('#4b6656', x, 6, 44, 24); box('#9fd4e8', x + 2, 8, 40, 20); const c = (t * 3 + x) % 44; box('#fff', x + 2 + Math.max(0, Math.min(30, c - 4)), 13, 10, 3); box('#4b6656', x + 21, 8, 2, 20); }
+  // 시계
+  box('#14211b', 224, 8, 18, 18); box('#fff', 226, 10, 14, 14); box('#14211b', 232, 12, 2, 6); box('#d83a2a', 233, 17, 4, 1);
+  // 완성품 선반
+  box('#6b4a2f', 256, 5, 60, 30); box('#8a6240', 258, 7, 56, 12); box('#8a6240', 258, 21, 56, 12);
+  shelf.forEach((it, i) => { const sx = 263 + (i % 6) * 9, sy = i < 6 ? 13 : 27; box('#8f1f16', sx - 3, sy - 5, 7, 10); box('#d83a2a', sx - 2, sy - 4, 5, 8); box('#ffe9b8', sx - 1, sy - 1, 3, 3); });
+  // 노란 안전선
+  for (let x = 0; x < 320; x += 12) box('#f2c230', x, 104, 7, 2);
+
+  // 1 원료 작업대
+  box('#14211b', 40, 62, 44, 26); box('#a9784c', 41, 63, 42, 12); box('#7f5836', 41, 75, 42, 12); box('#14301f', 45, 65, 10, 7); box('#14301f', 47, 67, 10, 7); box('#fff', 66, 64, 11, 9); box('#eef0e2', 68, 66, 7, 4);
+  // 2 유탕기
+  box('#14211b', 110, 58, 48, 30); box('#aab6ba', 111, 59, 46, 28); box('#7d8a90', 111, 78, 46, 9); box('#6e3d0c', 115, 62, 38, 13); box('#f0a21c', 116, 63, 36, 11);
+  const frying = team[1].state === 'work';
+  for (let i = 0; i < (frying ? 14 : 4); i++) { const k = (t * (frying ? 2.4 : 0.6) + i * 0.37) % 1; box('#ffe08a', 118 + (i * 11) % 32, 64 + (i * 5) % 8, k < 0.5 ? 2 : 1, k < 0.5 ? 2 : 1); }
+  if (frying) for (let i = 0; i < 5; i++) { const k = (t * 0.7 + i * 0.2) % 1; g.globalAlpha = 0.6 * (1 - k); box('#fff', 120 + i * 7 + Math.sin(t * 3 + i) * 2, 58 - k * 22, 4, 4); g.globalAlpha = 1; }
+  box(frying ? '#ff4b33' : '#5b6469', 114, 81, 3, 3); box('#3ddc78', 120, 81, 3, 3);
+  // 3 포장기
+  box('#14211b', 184, 58, 44, 30); box('#4f86c9', 185, 59, 42, 28); box('#2c5a96', 185, 78, 42, 9); box('#14211b', 191, 63, 30, 12); box('#dbe9f7', 192, 64, 28, 10);
+  const press = team[2].state === 'work' ? Math.abs(Math.sin(t * 6)) * 6 : 0; box('#14211b', 200, 60 + press, 12, 5); box('#d83a2a', 201, 81, 10, 3);
+  // 4 검사대: 저울
+  box('#14211b', 250, 64, 42, 24); box('#d5d9d4', 251, 65, 40, 10); box('#9aa39c', 251, 75, 40, 12); box('#14211b', 262, 60, 18, 4); box('#14211b', 263, 77, 16, 8); box(team[3].state === 'work' && t * 4 % 2 < 1 ? '#3ddc78' : '#1f5a38', 265, 79, 12, 4);
+  // 원료 상자와 화분
+  box('#7f5836', 6, 112, 26, 18); box('#a9784c', 7, 113, 24, 16); box('#14301f', 11, 116, 16, 7);
+  box('#a14f2e', 300, 152, 12, 10); box('#2f7a48', 298, 140, 16, 13); box('#46a263', 301, 137, 7, 9);
+}
+
+function place(el, x, y) { el.style.left = x / 320 * 100 + '%'; el.style.top = y / 180 * 100 + '%'; }
+let last = 0;
+function frame(ms) {
+  const t = ms / 1000, dt = Math.min(0.05, t - last); last = t;
+  team.forEach((w, i) => update(w, i, dt));
+  drawRoom(t);
+  floorItems.forEach((it) => drawItem(it.x, it.y, it.stage));
+  [...team].sort((a, b) => a.py - b.py).forEach((w) => drawWorker(w, t));
+  team.forEach((w) => {
+    if (w.state === 'work') { drawItem(w.x, 68, w.item.stage); box('#14211b', w.x - 13, 90, 26, 5); box('#3ddc78', w.x - 12, 91, 24 * (1 - Math.max(0, w.left) / w.time), 3); }
+    place(w.nameTag, w.px, w.py + 2);
+    // 말풍선이 화면 밖으로 나가지 않게
+    const half = w.bubble.offsetWidth / room.clientWidth * 160 + 3;
+    place(w.bubble, Math.max(half, Math.min(320 - half, w.px)), w.py - (w.item && w.state !== 'work' ? 42 : 30));
+  });
+  requestAnimationFrame(frame);
+}
+order('김부각'); setTimeout(() => order('고추부각'), 2500);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
