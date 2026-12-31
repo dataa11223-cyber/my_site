@@ -16,6 +16,7 @@ try {
 
 // 연결이 안 됐을 때 무엇을 해야 하는지 알려 준다
 function notConnected() {
+  empty.hidden = true;
   if (hasKeys) message.textContent = '잠시 뒤 다시 시도해 주세요';
   else if (location.protocol === 'file:') message.textContent = 'config.js에 주소와 키를 넣어 주세요';
   else message.textContent = 'Vercel에 주소와 키를 넣어 주세요. 넣은 뒤에는 다시 배포(Redeploy)해야 합니다';
@@ -44,9 +45,12 @@ async function load() {
   const { data, error } = await db.from(TABLE).select('*').order('id', { ascending: false }).limit(50);
   if (error) {
     console.error(error);
+    empty.hidden = true;
     message.textContent = '잠시 뒤 다시 시도해 주세요';
     return;
   }
+  // 다 읽은 뒤에만 '없습니다'를 보여 준다
+  empty.textContent = '아직 등록한 점검이 없습니다.';
   list.replaceChildren(...data.map(makeRow));
   empty.hidden = data.length > 0;
 }
